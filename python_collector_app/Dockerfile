@@ -1,7 +1,22 @@
 ARG PYTHON_VERSION=3.13
-ARG DEBIAN_VERSION=trixie
+ARG ALPINE_VERSION=3.23
+ARG PYTHON_ABI=cp313-cp313
+ARG MUSLLINUX_ARCH=aarch64
+ARG MUSLLINUX_VERSION=2026.11.27-1
 
-FROM mirror.gcr.io/library/python:${PYTHON_VERSION}-slim-${DEBIAN_VERSION} AS python-build
+FROM quay.io/pypa/musllinux_1_2_${MUSLLINUX_ARCH}:${MUSLLINUX_VERSION} AS wheel-build
+
+ARG PYTHON_ABI
+
+WORKDIR /build
+
+COPY requirements.txt ./
+RUN /opt/python/${PYTHON_ABI}/bin/pip wheel \
+--require-hashes \
+--wheel-dir /wheels \
+-r requirements.txt
+
+FROM python:${PYTHON_VERSION}-alpine${ALPINE_VERSION} AS python-build
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
 PYTHONUNBUFFERED=1 \
@@ -12,25 +27,22 @@ PATH="/opt/venv/bin:$PATH"
 WORKDIR /build
 
 COPY requirements.txt ./
-RUN apt-get update && \
-apt-get install --yes --no-install-recommends \
-build-essential \
-libffi-dev \
-libssl-dev \
-pkg-config && \
-rm -rf /var/lib/apt/lists/* && \
-ln -s /usr/local/bin/python /usr/bin/python && \
-/usr/bin/python -m venv "$VIRTUAL_ENV" && \
-pip install -r requirements.txt && \
+COPY --from=wheel-build /wheels /wheels
+RUN python -m venv "$VIRTUAL_ENV" && \
+pip install --no-index /wheels/*.whl && \
 pip uninstall --yes pip setuptools
 
-FROM gcr.io/distroless/python3-debian13:nonroot
+FROM python:${PYTHON_VERSION}-alpine${ALPINE_VERSION}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
 PYTHONUNBUFFERED=1 \
 PORT=8080 \
 VIRTUAL_ENV="/opt/venv" \
-PATH="/opt/venv/bin:/usr/bin"
+PATH="/opt/venv/bin:$PATH"
+
+RUN python -m pip uninstall --yes pip setuptools && \
+addgroup -S -g 65532 nonroot && \
+adduser -S -D -H -u 65532 -G nonroot nonroot
 
 WORKDIR /app
 
